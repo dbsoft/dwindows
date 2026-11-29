@@ -146,9 +146,14 @@ internal class DWBox(context: Context) : LinearLayout(context) {
     private val frame = Rect()
 
     private val frameInset get() = if (isGroupBox) (2 * density).toInt() else 0
-    private val titleInset
+    private val titleHeight
         get() = if (isGroupBox && !title.isNullOrEmpty())
-            (textPaint.textSize + 6 * density).toInt() else 0
+                (textPaint.fontMetrics.descent - textPaint.fontMetrics.ascent).toInt() else 0
+    private val titleInset
+        get() = if (titleHeight > 0) titleHeight + (6 * density).toInt() else 0
+    private val titleMid get() = (frameInset + titleInset / 2).toFloat()
+    private val titleBaseline
+        get() = titleMid - (textPaint.fontMetrics.ascent + textPaint.fontMetrics.descent) / 2f
 
     val padL get() = boxPad + frameInset
     val padT get() = boxPad + frameInset + titleInset
@@ -205,10 +210,28 @@ internal class DWBox(context: Context) : LinearLayout(context) {
         super.onDraw(canvas)
         if (!isGroupBox) return
         val i = frameInset
-        frame.set(i, i + titleInset, width - i, height - i)
-        canvas.drawRect(frame, framePaint)
-        if (!title.isNullOrEmpty())
-            canvas.drawText(title!!, padL.toFloat(), titleInset + textPaint.textSize * 0.5f, textPaint)
+        val top = titleMid
+        val left = i.toFloat()
+        val right = (width - i).toFloat()
+        val bottom = (height - i).toFloat()
+
+        if (title.isNullOrEmpty()) {
+            frame.set(i, top.toInt(), width - i, height - i)
+            canvas.drawRect(frame, framePaint)
+            return
+        }
+
+        val tw = textPaint.measureText(title!!)
+        val gap = 4 * density
+        val tx = padL.toFloat()
+
+        canvas.drawLine(left, top, left, bottom, framePaint)
+        canvas.drawLine(right, top, right, bottom, framePaint)
+        canvas.drawLine(left, bottom, right, bottom, framePaint)
+        /* Top edge, interrupted behind the caption */
+        canvas.drawLine(left, top, (tx - gap).coerceAtLeast(left), top, framePaint)
+        canvas.drawLine(tx + tw + gap, top, right, top, framePaint)
+        canvas.drawText(title!!, tx, titleBaseline, textPaint)
     }
 }
 
