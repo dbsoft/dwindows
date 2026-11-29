@@ -86,6 +86,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.webkit.WebSettings
 import android.widget.LinearLayout
 import androidx.core.location.altitude.AltitudeConverterCompat
 import com.google.android.gms.location.*
@@ -1848,6 +1849,22 @@ class DWTabViewPagerAdapter : RecyclerView.Adapter<DWTabViewPagerAdapter.DWEvent
     }
 
     class DWEventViewHolder(var view: View) : RecyclerView.ViewHolder(view)
+}
+
+// WebView that refuses to stay WRAP_CONTENT in height.
+// Chromium calls setForceZeroLayoutHeight() whenever the layout params height
+// is WRAP_CONTENT, which makes the initial containing block 0 tall and
+// collapses vh, percentage heights and absolute bottom: page layouts.
+// Every path that attaches a child (addView, or a direct layoutParams
+// assignment) funnels through setLayoutParams(), so correcting it here
+// works regardless of what the layout engine does.
+private class DWWebView(context: Context) : WebView(context) {
+    override fun setLayoutParams(params: ViewGroup.LayoutParams?) {
+        if (params != null && params.height == ViewGroup.LayoutParams.WRAP_CONTENT) {
+            params.height = ViewGroup.LayoutParams.MATCH_PARENT
+        }
+        super.setLayoutParams(params)
+    }
 }
 
 private class DWWebViewClient : WebViewClient() {
@@ -5478,12 +5495,22 @@ class DWindows : AppCompatActivity() {
         waitOnUiThread {
             val dataArrayMap = SimpleArrayMap<String, Long>()
 
-            html = WebView(this)
+            html = DWWebView(this)
             html!!.tag = dataArrayMap
             html!!.id = cid
             // Configure a few settings to make it behave as we expect
             html!!.webViewClient = DWWebViewClient()
             html!!.settings.javaScriptEnabled = true
+            html!!.settings.domStorageEnabled = true
+            html!!.settings.useWideViewPort = true
+            html!!.settings.loadWithOverviewMode = true
+            html!!.settings.builtInZoomControls = true
+            html!!.settings.displayZoomControls = false
+            html!!.settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            html!!.layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
             html!!.addJavascriptInterface(DWWebViewInterface(html!!), "DWindows");
         }
         return html
@@ -5499,8 +5526,9 @@ class DWindows : AppCompatActivity() {
     fun htmlRaw(html: WebView, data: String)
     {
         waitOnUiThread {
-            val encodedHtml: String = Base64.encodeToString(data.toByteArray(), Base64.NO_PADDING)
-            html.loadData(encodedHtml, "text/html", "base64")
+            // loadDataWithBaseURL() so the document gets a real origin,
+            // letting relative URLs, localStorage and the JS bridge work
+            html.loadDataWithBaseURL("file:///android_asset/", data, "text/html", "utf-8", null)
         }
     }
 
