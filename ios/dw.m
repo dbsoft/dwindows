@@ -1031,6 +1031,141 @@ API_AVAILABLE(ios(13.0))
 -(void)keyDown:(UIKey *)key  API_AVAILABLE(ios(13.4)){ _dw_event_handler(self, key, _DW_EVENT_KEY_PRESS); }
 @end
 
+/* Group boxes are inset cards, drawn the way an inset-grouped table draws
+ * them. Everything but the radius comes from the container's own layout
+ * margins; 10.0 is the system's inset-grouped corner radius, which is not
+ * exposed, so it is the one constant here.
+ */
+#define _DW_GROUP_RADIUS 10.0
+
+@interface DWGroupBox : DWBox
+{
+    NSString *title;
+}
+-(void)setTitle:(NSString *)input;
+-(NSString *)title;
+-(CGSize)borderSize;
+-(CGSize)initBorder;
+-(CGRect)titleRect;
+@end
+
+@implementation DWGroupBox
+-(id)init
+{
+    self = [super init];
+ if(self)
+ {
+     [self setOpaque:NO];
+     [self setBackgroundColor:[UIColor clearColor]];
+ }
+ return self;
+}
+-(void)dealloc
+{
+    [title release];
+    [super dealloc];
+}
+-(NSString *)title { return title; }
+-(void)setTitle:(NSString *)input
+{
+    NSString *old = title;
+
+    title = [input retain];
+    [old release];
+    [self setNeedsDisplay];
+}
+- (CGFloat)contentInset
+{
+    UIViewController *controller = [[self window] rootViewController];
+     
+    if(!controller)
+    {
+        UIView *view = self;
+
+        /* Detached from a window: walk for a controller in the responder chain */
+        while(view && !controller)
+        {
+            if([[view nextResponder] isKindOfClass:[UIViewController class]])
+                controller = (UIViewController *)[view nextResponder];
+            view = [view superview];
+        }
+    }
+    if(controller)
+        return controller.systemMinimumLayoutMargins.leading;
+
+    /* Nowhere to ask: the phone margin, which is what Settings uses */
+    return 16.0;
+}
+-(UIFont *)titleFont
+{
+    UIFontDescriptor *descriptor =
+        [[UIFontDescriptor preferredFontDescriptorWithTextStyle:UIFontTextStyleSubheadline]
+            fontDescriptorWithSymbolicTraits:UIFontDescriptorTraitBold];
+
+    return [UIFont fontWithDescriptor:descriptor size:0];
+}
+-(NSDictionary *)titleAttributes
+{
+    return @{ NSFontAttributeName: [self titleFont],
+              NSForegroundColorAttributeName: [UIColor secondaryLabelColor] };
+}
+- (CGSize)borderSize
+{
+    CGFloat inset = [self contentInset];
+    return CGSizeMake(inset * 2, inset / 2.0);
+}
+- (CGSize)initBorder
+{
+    return [self borderSize];
+}
+- (CGRect)titleRect
+{
+    CGRect rect = CGRectZero;
+
+    if([title length])
+    {
+        CGFloat inset = [self contentInset];
+        UIFont *font = [self titleFont];
+        CGSize size = [title sizeWithAttributes:[self titleAttributes]];
+
+        /* The band runs from the top of the bounds, through the card's own
+         * inset, the caption and the gap beneath it.
+         */
+        rect.origin.y = 0;
+        rect.origin.x = inset + 8;
+        rect.size.width = size.width;
+        rect.size.height = inset + ceil(font.lineHeight) + ceil(font.lineHeight / 3.0);
+    }
+    return rect;
+}
+-(void)drawRect:(CGRect)rect
+{
+    CGFloat inset = [self contentInset];
+    CGFloat hairline = 1.0 / [UIScreen mainScreen].scale;
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, hairline / 2.0, hairline / 2.0)
+                                                    cornerRadius:10.0];
+
+    [[UIColor secondarySystemGroupedBackgroundColor] setFill];
+    [path fill];
+    [[UIColor separatorColor] setStroke];
+    path.lineWidth = hairline;
+    [path stroke];
+     
+    CGRect titleRect = [self titleRect];
+
+    if(!CGRectIsEmpty(titleRect))
+    {
+        CGPoint origin = CGPointMake(titleRect.origin.x, titleRect.origin.y + inset / 2.0);
+
+        /* Punch the caption out of the frame so the border does not run under it. */
+        [[UIColor systemGroupedBackgroundColor] setFill];
+        UIRectFill(CGRectInset(CGRectMake(origin.x, origin.y, titleRect.size.width,
+                                           titleRect.size.height - inset * 2), -4, 0));
+        [title drawAtPoint:origin withAttributes:[self titleAttributes]];
+    }
+}
+@end
+
 @interface DWWindow : UIWindow
 {
     DWMenu *windowmenu, *popupmenu;
@@ -4993,6 +5128,41 @@ static void _dw_resize_box(Box *thisbox, int *depth, int x, int y, int pass)
     /* Reset the box sizes */
     thisbox->minwidth = thisbox->minheight = thisbox->usedpadx = thisbox->usedpady = thisbox->pad * 2;
 
+    if(thisbox->grouphwnd)
+    {
+        /* Only calculate the size on the first pass...
+         * use the cached values on second.
+         */
+        if(pass == 1)
+        {
+            NSString *grouptitle = [(DWGroupBox *)thisbox->grouphwnd title];
+            UIFont *groupfont = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+            CGFloat inset = [(DWGroupBox *)thisbox->grouphwnd contentInset];
+
+            thisbox->grouppady = 0;
+
+            if([grouptitle length])
+                thisbox->grouppady = (int)ceil([grouptitle sizeWithAttributes:
+                                                @{NSFontAttributeName: groupfont}].height);
+
+            /* Header band: half an inset above and below the title, then a full
+             * inset down to the card's content.
+             */
+            thisbox->grouppady += (int)(inset * 2.0);
+            /* Card inset plus the card's own content inset */
+            thisbox->grouppadx = (int)(inset * 2.0);
+        }
+
+        /* Both sides, since the card is inset from the box and the content is
+         * inset again inside the card. The band is top-only, so the bottom gets
+         * the content inset plus the card inset instead.
+        */
+        thisbox->minwidth += thisbox->grouppadx;
+        thisbox->usedpadx += thisbox->grouppadx;
+        thisbox->minheight += thisbox->grouppady + thisbox->grouppadx;
+        thisbox->usedpady += thisbox->grouppady + thisbox->grouppadx;
+    }
+    
     /* Count up all the space for all items in the box */
     for(z=0;z<thisbox->count;z++)
     {
@@ -5085,6 +5255,13 @@ static void _dw_resize_box(Box *thisbox, int *depth, int x, int y, int pass)
     thisbox->usedpadx += upxmax;
     thisbox->usedpady += upymax;
 
+    /* Move the groupbox start past the group border */
+    if(thisbox->grouphwnd)
+    {
+        currentx += thisbox->grouppadx;
+        currenty += thisbox->grouppady;
+    }
+    
     /* The second pass is for actual placement. */
     if(pass > 1)
     {
@@ -5100,7 +5277,7 @@ static void _dw_resize_box(Box *thisbox, int *depth, int x, int y, int pass)
             {
                 if(thisbox->type == DW_HORZ)
                 {
-                    int expandablex = thisbox->minwidth - thisbox->usedpadx;
+                    int expandablex = thisbox->minwidth - thisbox->usedpadx + thisbox->grouppadx * 2;
 
                     if(expandablex)
                         width = (int)(((float)width / (float)expandablex) * (float)(x - thisbox->usedpadx));
@@ -5112,7 +5289,8 @@ static void _dw_resize_box(Box *thisbox, int *depth, int x, int y, int pass)
             {
                 if(thisbox->type == DW_VERT)
                 {
-                    int expandabley = thisbox->minheight - thisbox->usedpady;
+                    int expandabley = thisbox->minheight - thisbox->usedpady +
+                                      thisbox->grouppady + thisbox->grouppadx;
 
                     if(expandabley)
                         height = (int)(((float)height / (float)expandabley) * (float)(y - thisbox->usedpady));
@@ -5699,9 +5877,21 @@ DW_FUNCTION_RESTORE_PARAM2(type, int, pad, int)
  *       pad: Number of pixels to pad around the box.
  *       title: Text to be displayined in the group outline.
  */
-HWND API dw_groupbox_new(int type, int pad, const char *title)
+DW_FUNCTION_DEFINITION(dw_groupbox_new, HWND, int type, int pad, const char *title)
+DW_FUNCTION_ADD_PARAM3(type, pad, title)
+DW_FUNCTION_RETURN(dw_groupbox_new, HWND)
+DW_FUNCTION_RESTORE_PARAM3(type, int, pad, int, title, const char *)
 {
-    return dw_box_new(type, pad);
+    DWGroupBox *view = [[[DWGroupBox alloc] init] retain];
+    Box *newbox = [view box];
+    memset(newbox, 0, sizeof(Box));
+    newbox->pad = pad;
+    newbox->type = type;
+    /* Non-NULL marks this as a group box for the layout engine */
+    newbox->grouphwnd = (HWND)view;
+    /* Setting the title also applies the chrome insets */
+    [view setTitle:[NSString stringWithUTF8String:(title ? title : "")]];
+    DW_FUNCTION_RETURN_THIS(view);
 }
 
 /*
@@ -10436,7 +10626,7 @@ DW_FUNCTION_RESTORE_PARAM3(DW_UNUSED(hwndOwner), HWND, title, char *, flStyle, U
         [window setOverrideUserInterfaceStyle:style];
     [window setWindowLevel:UIWindowLevelNormal];
     [window setRootViewController:[[DWViewController alloc] init]];
-    [window setBackgroundColor:[UIColor systemBackgroundColor]];
+    [window setBackgroundColor:[UIColor systemGroupedBackgroundColor]];
     [[[window rootViewController] view] addSubview:view];
     [_dw_toplevel_windows addObject:window];
     _dw_attach_window(window);
@@ -11070,6 +11260,10 @@ DW_FUNCTION_RESTORE_PARAM1(handle, HWND)
     {
         nsstr = [control titleForState:UIControlStateNormal];
     }
+    else if([control isMemberOfClass:[DWGroupBox class]])
+    {
+        nsstr = [control title];
+    }
     else if([object isKindOfClass:[UILabel class]] || [object isKindOfClass:[UITextField class]])
     {
         nsstr = [object text];
@@ -11116,6 +11310,10 @@ DW_FUNCTION_RESTORE_PARAM2(handle, HWND, text, char *)
     {
         [control setTitle:[NSString stringWithUTF8String:text] forState:UIControlStateNormal];
         item = _dw_box_item(handle);
+    }
+    else if([control isMemberOfClass:[DWGroupBox class]])
+    {
+        [control setTitle:[NSString stringWithUTF8String:text]];
     }
     else if([object isKindOfClass:[UILabel class]] || [object isKindOfClass:[UITextField class]])
     {
