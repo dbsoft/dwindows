@@ -1053,12 +1053,13 @@ API_AVAILABLE(ios(13.0))
 -(id)init
 {
     self = [super init];
- if(self)
- {
-     [self setOpaque:NO];
-     [self setBackgroundColor:[UIColor clearColor]];
- }
- return self;
+    if(self)
+    {
+        [self setContentMode:UIViewContentModeRedraw];
+        [self setOpaque:NO];
+        [self setBackgroundColor:[UIColor clearColor]];
+    }
+    return self;
 }
 -(void)dealloc
 {
