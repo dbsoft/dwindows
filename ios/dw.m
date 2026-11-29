@@ -314,6 +314,144 @@ static void _dw_attach_window(UIWindow *window)
 static void _dw_attach_window(UIWindow *window) { (void)window; }
 #endif
 
+static void _dw_splash_hide(void);
+
+@interface DWSplashController : UIViewController
+{
+ UIImage *_image;
+ UIColor *_background;
+ UIImageView *_imageView;
+}
+-(id)initWithImage:(UIImage *)image background:(UIColor *)background;
+@end
+
+@implementation DWSplashController
+-(id)initWithImage:(UIImage *)image background:(UIColor *)background
+{
+ self = [super initWithNibName:nil bundle:nil];
+ if(self)
+ {
+  _image = [image retain];
+  _background = [background retain];
+ }
+ return self;
+}
+
+-(void)dealloc
+{
+ [_image release];
+ [_background release];
+ [super dealloc];
+}
+
+/* Keep the status bar up: dw_window_new() reads statusBarManager to
+ * offset the navigation bar, and a hidden bar gives it a bad frame.
+ */
+-(BOOL)prefersStatusBarHidden { return NO; }
+
+-(void)loadView
+{
+ UIView *root = [[UIView alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
+ UILayoutGuide *safe;
+
+ [root setBackgroundColor:_background ? _background : [UIColor systemBackgroundColor]];
+ [self setView:root];
+ [root release];
+
+ if(!_image)
+  return;
+
+ _imageView = [[UIImageView alloc] initWithImage:_image];
+ [_imageView setContentMode:UIViewContentModeScaleAspectFit];
+ [_imageView setTranslatesAutoresizingMaskIntoConstraints:NO];
+ [[self view] addSubview:_imageView];
+
+ /* Centre inside the safe area and never exceed it */
+ safe = [[self view] safeAreaLayoutGuide];
+ [NSLayoutConstraint activateConstraints:@[
+  [[_imageView centerXAnchor] constraintEqualToAnchor:[safe centerXAnchor]],
+  [[_imageView centerYAnchor] constraintEqualToAnchor:[safe centerYAnchor]],
+  [[_imageView widthAnchor] constraintLessThanOrEqualToAnchor:[safe widthAnchor]],
+  [[_imageView heightAnchor] constraintLessThanOrEqualToAnchor:[safe heightAnchor]],
+ ]];
+}
+@end
+
+/* Copy of the launch screen held over the system snapshot until the
+ * first window is shown, then dropped.
+ */
+static UIWindow *_dw_splash_window;
+static NSTimer *_dw_splash_timer;
+static int _dw_splash_pending;
+
+static void _dw_splash_hide(void)
+{
+ if(!_dw_splash_window)
+  return;
+ if(_dw_splash_timer)
+ {
+  [_dw_splash_timer invalidate];
+  [_dw_splash_timer release];
+  _dw_splash_timer = nil;
+ }
+ _dw_splash_pending = 0;
+ [_dw_splash_window setHidden:YES];
+ [_dw_splash_window release];
+ _dw_splash_window = nil;
+}
+
+static void _dw_splash_show(void)
+{
+ NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+ NSDictionary *launch;
+ DWSplashController *controller;
+ UIImage *image = nil;
+ UIColor *background = nil;
+ NSString *name;
+
+ if(_dw_splash_window)
+ {
+  /* A window already got there first, nothing to hold */
+  if(!_dw_splash_pending)
+  {
+   _dw_splash_hide();
+   [pool drain];
+   return;
+  }
+  /* The scene just connected: attach the window created before it existed */
+  _dw_attach_window(_dw_splash_window);
+  [_dw_splash_window setHidden:NO];
+  [_dw_splash_window makeKeyAndVisible];
+  [pool drain];
+  return;
+ }
+
+ /* Mirror the plist launch screen rather than hard coding one */
+ launch = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"UILaunchScreen"];
+ if(launch)
+ {
+  if((name = [launch objectForKey:@"UIImageName"]))
+   image = [UIImage imageNamed:name];
+  if((name = [launch objectForKey:@"UIColorName"]))
+   background = [UIColor colorNamed:name];
+ }
+
+ controller = [[DWSplashController alloc] initWithImage:image background:background];
+ _dw_splash_window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
+ [_dw_splash_window setRootViewController:controller];
+ [controller release];
+ /* Above the app's windows, below the alert host */
+ [_dw_splash_window setWindowLevel:UIWindowLevelNormal + 1];
+ _dw_attach_window(_dw_splash_window);
+ [_dw_splash_window makeKeyAndVisible];
+ _dw_splash_pending = 1;
+
+ /* Backstop so a stuck startup can never strand the splash */
+ _dw_splash_timer = [[NSTimer scheduledTimerWithTimeInterval:10.0 repeats:NO
+  block:^(NSTimer *timer) { _dw_splash_hide(); }] retain];
+ [pool drain];
+}
+
 /* iOS 26+ applies a scroll edge effect (blur/refraction) to every scroll
  * view, which washes out the first and last rows of DW's scrollers.
  */
@@ -749,6 +887,8 @@ int _dw_event_handler(id object, id event, int message)
 }
 -(BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary<UIApplicationLaunchOptionsKey, id> *)launchOptions
 {
+    /* Hold a copy of the launch screen up until the first window is shown */
+    _dw_splash_show();
     return true;
 }
 @end
@@ -1597,6 +1737,9 @@ static UIWindow *_dw_dialog_host;
     UIView *separator = [[UIView alloc] init];
     int z;
 
+    /* Take the splash down: the alert needs a real key window to host on */
+    _dw_splash_hide();
+
     if(!window)
     {
         /* Nothing on screen yet (startup): raise the host */
@@ -1840,6 +1983,10 @@ DWObject *DWObj;
         if([window shown])
             [window makeKeyAndVisible];
     }
+    /* Move the splash onto the scene that just connected, or drop it if
+     * a window already beat us here.
+     */
+    _dw_splash_show();
 }
 #endif
 @end
@@ -5159,6 +5306,8 @@ void API dw_main(void)
  */
 void API dw_main_quit(void)
 {
+    if(_dw_splash_window)
+        dispatch_async(dispatch_get_main_queue(), ^{ _dw_splash_hide(); });
     dw_event_post(DWMainEvent);
 }
 
@@ -10425,6 +10574,8 @@ DW_FUNCTION_RESTORE_PARAM1(handle, HWND)
             _dw_attach_window(window);
             [window makeKeyAndVisible];
             [window setShown:YES];
+            if(_dw_splash_pending)
+                _dw_splash_hide();
         }
         else
             [window setHidden:NO];
