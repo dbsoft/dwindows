@@ -3655,7 +3655,7 @@ class DWindows : AppCompatActivity() {
 
     // The home-as-up arrow is the Android affordance for leaving a screen
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        if(item.itemId == R.id.home && closeCurrentWindow()) {
+        if(item.itemId == android.R.id.home && closeCurrentWindow()) {
             return true
         }
         return super.onOptionsItemSelected(item)
@@ -4316,8 +4316,10 @@ class DWindows : AppCompatActivity() {
                 // So using RecyclerView.scrollToPosition() also
                 windowLayout!!.setCurrentItem(index, true)
 
-                // Hide or show the actionbar based on the titlebar flag
-                if((windowStyles[index] and 2) == 2) {
+                // Hide or show the actionbar based on the titlebar flag,
+                // or if the window has a close button, so there is somewhere
+                // to put the up/close arrow on devices with no back affordance
+                if((windowStyles[index] and 2) == 2 || (windowStyles[index] and 1) == 1) {
                     supportActionBar?.show()
                 } else {
                     supportActionBar?.hide()
@@ -4328,9 +4330,9 @@ class DWindows : AppCompatActivity() {
                 }
                 // Add or remove a back button depending on the visible window
                 if(windowClosable(index)) {
-                    this.actionBar?.setDisplayHomeAsUpEnabled(true)
+                    supportActionBar?.setDisplayHomeAsUpEnabled(true)
                 } else {
-                    this.actionBar?.setDisplayHomeAsUpEnabled(false)
+                    supportActionBar?.setDisplayHomeAsUpEnabled(false)
                 }
                 // Invalidate the menu, so it gets updated for the new window
                 invalidateOptionsMenu()
