@@ -10329,10 +10329,31 @@ DW_FUNCTION_RESTORE_PARAM3(DW_UNUSED(hwndOwner), HWND, title, char *, flStyle, U
              */
             if([_dw_toplevel_windows count] > 1 && flStyle & DW_FCF_CLOSEBUTTON)
             {
-                UIBarButtonItem *back = [[UIBarButtonItem alloc] initWithTitle:@"Back"
-                                                                         style:UIBarButtonItemStylePlain
-                                                                        target:window
-                                                                        action:@selector(closeWindow:)];
+                UIImageSymbolConfiguration *config =
+                    [UIImageSymbolConfiguration configurationWithPointSize:17
+                        weight:UIImageSymbolWeightSemibold];
+                /* chevron.backward is iOS 14+ and mirrors itself in RTL, chevron.left
+                 * covers 13. Template rendering so the bar's tint drives the colour.
+                 */
+                UIImage *icon = [[UIImage systemImageNamed:@"chevron.backward" withConfiguration:config]
+                    imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+                UIBarButtonItem *back;
+                 
+                if(!icon)
+                    icon = [[UIImage systemImageNamed:@"chevron.left" withConfiguration:config]
+                            imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+                back = icon ? [[UIBarButtonItem alloc] initWithImage:icon
+                                                               style:UIBarButtonItemStylePlain
+                                                              target:window
+                                                              action:@selector(closeWindow:)] :
+                            [[UIBarButtonItem alloc] initWithTitle:@"Back"
+                                                             style:UIBarButtonItemStylePlain
+                                                            target:window
+                                                            action:@selector(closeWindow:)];
+                /* No visible text, so this is VoiceOver only. Resolved against the
+                 * app's bundle, so an app that localises gets its own string.
+                 */
+                [back setAccessibilityLabel:NSLocalizedString(@"Back", @"Accessibility label for the back button")];
 
                 navItem.leftBarButtonItem = back;
             }
