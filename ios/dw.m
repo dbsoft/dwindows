@@ -1047,6 +1047,8 @@ API_AVAILABLE(ios(13.0))
 -(CGSize)borderSize;
 -(CGSize)initBorder;
 -(CGRect)titleRect;
+-(CGFloat)titleBandHeight;
+-(void)strokeCard:(CGRect)card breakingForTitle:(CGRect)titleRect;
 @end
 
 @implementation DWGroupBox
@@ -1074,6 +1076,12 @@ API_AVAILABLE(ios(13.0))
     title = [input retain];
     [old release];
     [self setNeedsDisplay];
+    /* The band height depends on whether there is a caption at all, so
+     * a caption arriving or leaving has to re-run layout. setNeedsDisplay
+     * alone only redraws at the old band size.
+     */
+    if([self frame].size.width > 0)
+        _dw_do_resize([self box], [self frame].size.width, [self frame].size.height);
 }
 - (CGFloat)contentInset
 {
@@ -1099,11 +1107,7 @@ API_AVAILABLE(ios(13.0))
 }
 -(UIFont *)titleFont
 {
-    UIFontDescriptor *descriptor =
-        [[UIFontDescriptor preferredFontDescriptorWithTextStyle:UIFontTextStyleSubheadline]
-            fontDescriptorWithSymbolicTraits:UIFontDescriptorTraitBold];
-
-    return [UIFont fontWithDescriptor:descriptor size:0];
+    return [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
 }
 -(NSDictionary *)titleAttributes
 {
@@ -1129,39 +1133,56 @@ API_AVAILABLE(ios(13.0))
         UIFont *font = [self titleFont];
         CGSize size = [title sizeWithAttributes:[self titleAttributes]];
 
-        /* The band runs from the top of the bounds, through the card's own
-         * inset, the caption and the gap beneath it.
+        /* Legend inside the card's top band, inset from the card's own edge.
          */
         rect.origin.y = 0;
         rect.origin.x = inset + 8;
         rect.size.width = size.width;
-        rect.size.height = inset + ceil(font.lineHeight) + ceil(font.lineHeight / 3.0);
+        rect.size.height = inset + ceil(font.lineHeight);
     }
     return rect;
+}
+/* Band height for the layout engine, so it and the drawing cannot drift */
+-(CGFloat)titleBandHeight
+{
+    return [self titleRect].size.height;
+}
+-(void)strokeCard:(CGRect)card breakingForTitle:(CGRect)titleRect
+{
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    CGFloat hairline = 1.0 / [UIScreen mainScreen].scale;
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:card cornerRadius:_DW_GROUP_RADIUS];
+    CGRect gap = CGRectInset(CGRectMake(titleRect.origin.x, 0, titleRect.size.width,
+                                        titleRect.size.height), -4, 0);
+ 
+    path.lineWidth = hairline;
+    CGContextSaveGState(context);
+    /* Clip to the bounds minus the span behind the caption */
+    CGContextAddRect(context, self.bounds);
+    CGContextAddRect(context, gap);
+    CGContextEOClip(context);
+    [path stroke];
+    CGContextRestoreGState(context);
 }
 -(void)drawRect:(CGRect)rect
 {
     CGFloat inset = [self contentInset];
     CGFloat hairline = 1.0 / [UIScreen mainScreen].scale;
-    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(self.bounds, hairline / 2.0, hairline / 2.0)
-                                                    cornerRadius:10.0];
-
-    [[UIColor secondarySystemGroupedBackgroundColor] setFill];
-    [path fill];
-    [[UIColor separatorColor] setStroke];
-    path.lineWidth = hairline;
-    [path stroke];
-     
+    CGRect card = CGRectInset(self.bounds, hairline / 2.0, hairline / 2.0);
     CGRect titleRect = [self titleRect];
 
-    if(!CGRectIsEmpty(titleRect))
+    [[UIColor secondarySystemGroupedBackgroundColor] setFill];
+    [[UIBezierPath bezierPathWithRoundedRect:card cornerRadius:_DW_GROUP_RADIUS] fill];
+    if(CGRectIsEmpty(titleRect))
     {
+        UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:card cornerRadius:_DW_GROUP_RADIUS];
+        path.lineWidth = hairline;
+        [path stroke];
+    }
+    else
+    {
+        [self strokeCard:card breakingForTitle:titleRect];
         CGPoint origin = CGPointMake(titleRect.origin.x, titleRect.origin.y + inset / 2.0);
-
-        /* Punch the caption out of the frame so the border does not run under it. */
-        [[UIColor systemGroupedBackgroundColor] setFill];
-        UIRectFill(CGRectInset(CGRectMake(origin.x, origin.y, titleRect.size.width,
-                                           titleRect.size.height - inset * 2), -4, 0));
         [title drawAtPoint:origin withAttributes:[self titleAttributes]];
     }
 }
@@ -5137,27 +5158,24 @@ static void _dw_resize_box(Box *thisbox, int *depth, int x, int y, int pass)
         if(pass == 1)
         {
             NSString *grouptitle = [(DWGroupBox *)thisbox->grouphwnd title];
-            UIFont *groupfont = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
             CGFloat inset = [(DWGroupBox *)thisbox->grouphwnd contentInset];
 
-            thisbox->grouppady = 0;
-
-            if([grouptitle length])
-                thisbox->grouppady = (int)ceil([grouptitle sizeWithAttributes:
-                                                @{NSFontAttributeName: groupfont}].height);
-
-            /* Header band: half an inset above and below the title, then a full
-             * inset down to the card's content.
+            /* The card is the box, so there is no second inset to pay for:
+             * sides and bottom get a single inset, which is what a card's
+             * layout margin is. The band already carries half an inset either
+             * side of the caption; half more clears the first row from it.
              */
-            thisbox->grouppady += (int)(inset * 2.0);
-            /* Card inset plus the card's own content inset */
-            thisbox->grouppadx = (int)(inset * 2.0);
+            thisbox->grouppady = (int)inset;
+            if([grouptitle length])
+                thisbox->grouppady = (int)ceil([(DWGroupBox *)thisbox->grouphwnd titleBandHeight]) +
+                                     (int)(inset / 2.0);
+            thisbox->grouppadx = (int)inset;
         }
 
         /* Both sides, since the card is inset from the box and the content is
          * inset again inside the card. The band is top-only, so the bottom gets
          * the content inset plus the card inset instead.
-        */
+         */
         thisbox->minwidth += thisbox->grouppadx;
         thisbox->usedpadx += thisbox->grouppadx;
         thisbox->minheight += thisbox->grouppady + thisbox->grouppadx;
