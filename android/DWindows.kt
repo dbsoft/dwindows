@@ -140,7 +140,7 @@ internal class DWBox(context: Context) : LinearLayout(context) {
         }
 
     private val density get() = resources.displayMetrics.density
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    internal val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 12f * resources.displayMetrics.scaledDensity
     }
     private val framePaint = Paint().apply {
@@ -153,12 +153,12 @@ internal class DWBox(context: Context) : LinearLayout(context) {
     private val frameInset get() = if (isGroupBox) (2 * density).toInt() else 0
     private val titleHeight
         get() = if (isGroupBox && !title.isNullOrEmpty())
-                (textPaint.fontMetrics.descent - textPaint.fontMetrics.ascent).toInt() else 0
+                (titlePaint.fontMetrics.descent - titlePaint.fontMetrics.ascent).toInt() else 0
     private val titleInset
         get() = if (titleHeight > 0) titleHeight + (6 * density).toInt() else 0
     private val titleMid get() = (frameInset + titleInset / 2).toFloat()
     private val titleBaseline
-        get() = titleMid - (textPaint.fontMetrics.ascent + textPaint.fontMetrics.descent) / 2f
+        get() = titleMid - (titlePaint.fontMetrics.ascent + titlePaint.fontMetrics.descent) / 2f
 
     val padL get() = boxPad + frameInset
     val padT get() = boxPad + frameInset + titleInset
@@ -226,7 +226,7 @@ internal class DWBox(context: Context) : LinearLayout(context) {
             return
         }
 
-        val tw = textPaint.measureText(title!!)
+        val tw = titlePaint.measureText(title!!)
         val gap = 4 * density
         val tx = padL.toFloat()
 
@@ -236,7 +236,7 @@ internal class DWBox(context: Context) : LinearLayout(context) {
         /* Top edge, interrupted behind the caption */
         canvas.drawLine(left, top, (tx - gap).coerceAtLeast(left), top, framePaint)
         canvas.drawLine(tx + tw + gap, top, right, top, framePaint)
-        canvas.drawText(title!!, tx, titleBaseline, textPaint)
+        canvas.drawText(title!!, tx, titleBaseline, titlePaint)
     }
 }
 
@@ -262,28 +262,14 @@ internal object DWBoxLayout {
         val cells = box.cells
         val x = View.MeasureSpec.getSize(widthSpec)
         val y = View.MeasureSpec.getSize(heightSpec)
-        val constrained = View.MeasureSpec.getMode(widthSpec) != View.MeasureSpec.UNSPECIFIED &&
-                          View.MeasureSpec.getMode(heightSpec) != View.MeasureSpec.UNSPECIFIED
-
-        if (!constrained) {
-            /* Mirrors _dw_do_resize()'s "if(x != 0 && y != 0)" guard:
-             * no distribution, just report the natural size. */
-            var mw = box.padL + box.padR
-            var mh = box.padT + box.padB
-            for (c in cells) {
-                natural(box, c)
-                val ip = c.pad * 2
-                if (box.vertical) {
-                    mh += c.h + ip
-                    if (c.w + ip > mw - box.padL - box.padR) mw = c.w + ip + box.padL + box.padR
-                } else {
-                    mw += c.w + ip
-                    if (c.h + ip > mh - box.padT - box.padB) mh = c.h + ip + box.padT + box.padB
-                }
-            }
-            box.applyMeasured(View.resolveSize(mw, widthSpec), View.resolveSize(mh, heightSpec))
-            return
-        }
+        /* The axes are independent, as they are on the other platforms.
+         * A scroll view hands us an UNSPECIFIED height on every pass, so
+         * requiring both would disable horizontal expansion inside every
+         * scroll box. Expansion is skipped only for the axis that is
+         * genuinely unknown; the totals below still report the natural
+         * size when it is. */
+        val xknown = View.MeasureSpec.getMode(widthSpec) != View.MeasureSpec.UNSPECIFIED
+        val yknown = View.MeasureSpec.getMode(heightSpec) != View.MeasureSpec.UNSPECIFIED
 
         var uxmax = 0
         var uymax = 0
@@ -323,16 +309,20 @@ internal object DWBoxLayout {
 
             if (c.hsize) {
                 if (!box.vertical) {
-                    val expandablex = minw - usedx
-                    if (expandablex > 0) w = (w.toFloat() / expandablex * (x - usedx)).toInt()
-                } else
+                    if (xknown) {
+                        val expandablex = minw - usedx
+                        if (expandablex > 0) w = (w.toFloat() / expandablex * (x - usedx)).toInt()
+                    }
+                } else if (xknown)
                     w = x - (ip + box.padL + box.padR)
             }
             if (c.vsize) {
                 if (box.vertical) {
-                    val expandabley = minh - usedy
-                    if (expandabley > 0) h = (h.toFloat() / expandabley * (y - usedy)).toInt()
-                } else
+                    if (yknown) {
+                        val expandabley = minh - usedy
+                        if (expandabley > 0) h = (h.toFloat() / expandabley * (y - usedy)).toInt()
+                    }
+                } else if (yknown)
                     h = y - (ip + box.padT + box.padB)
             }
             if (w < 0) w = 0
