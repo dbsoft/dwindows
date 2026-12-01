@@ -133,6 +133,11 @@ internal class DWBox(context: Context) : LinearLayout(context) {
      * would fight the overridden measure/layout; exclusivity is handled here. */
     var isGroupBox = false
     var title: String? = null
+        set(v) {
+            field = v
+            requestLayout()
+            invalidate()
+        }
 
     private val density get() = resources.displayMetrics.density
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -4161,6 +4166,11 @@ class DWindows : AppCompatActivity() {
                     if(size != null) {
                         button.textSize = size
                     }
+                } else if (window is DWBox && window.isGroupBox) {
+                    if (typeface != null) window.titlePaint.typeface = typeface
+                    if (size != null) window.titlePaint.textSize = size * resources.displayMetrics.scaledDensity
+                    window.requestLayout()
+                    window.invalidate()
                 } else if(window is DWRender) {
                     val render: DWRender = window
                     render.typeface = typeface
@@ -4235,8 +4245,8 @@ class DWindows : AppCompatActivity() {
                 }
                 button.setTextColor(colorfore)
                 button.setBackgroundColor(colorback)
-            } else if(window is LinearLayout) {
-                val box: LinearLayout = window
+            } else if(window is DWBox) {
+                val box: DWBox = window
 
                 box.setBackgroundColor(colorback)
             } else if(window is DWListBox) {
@@ -4281,6 +4291,10 @@ class DWindows : AppCompatActivity() {
                 } else if (window is Button) {
                     val button: Button = window
                     button.text = text
+                } else if (window is DWBox) {
+                    if (window.isGroupBox) {
+                        window.title = text
+                    }
                 } else if (window is LinearLayout) {
                     val adapter: DWTabViewPagerAdapter = windowLayout!!.adapter as DWTabViewPagerAdapter
                     val index = indexOfWindow(window)
@@ -4307,6 +4321,10 @@ class DWindows : AppCompatActivity() {
                 } else if (window is Button) {
                     val button: Button = window
                     text = button.text.toString()
+                } else if (window is DWBox) {
+                    if(window.isGroupBox) {
+                        text = window.title
+                    }
                 } else if (window is LinearLayout) {
                     val adapter: DWTabViewPagerAdapter = windowLayout!!.adapter as DWTabViewPagerAdapter
                     val index = indexOfWindow(window)
