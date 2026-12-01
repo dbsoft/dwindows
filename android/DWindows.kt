@@ -140,25 +140,34 @@ internal class DWBox(context: Context) : LinearLayout(context) {
         }
 
     private val density get() = resources.displayMetrics.density
+    private val radius get() = 12 * density
+    /* Caption: textAppearanceTitleSmall, onSurfaceVariant. */
     internal val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 12f * resources.displayMetrics.scaledDensity
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        textSize = 14f * resources.displayMetrics.scaledDensity
     }
-    private val framePaint = Paint().apply {
+    private val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = density
-        color = 0xFF808080.toInt()
     }
-    private val frame = Rect()
+    private val frame = RectF()
 
-    private val frameInset get() = if (isGroupBox) (2 * density).toInt() else 0
+    /* Resolved per draw so a dark mode switch is picked up: the activity
+     * handles configChanges itself, so nothing recreates the box. */
+    private fun themeColor(attr: Int, fallback: Int): Int {
+        val value = TypedValue()
+        return if (context.theme.resolveAttribute(attr, value, true)) value.data else fallback
+    }
+
+    private val frameInset get() = if (isGroupBox) (16 * density).toInt() else 0
     private val titleHeight
         get() = if (isGroupBox && !title.isNullOrEmpty())
                 (titlePaint.fontMetrics.descent - titlePaint.fontMetrics.ascent).toInt() else 0
     private val titleInset
-        get() = if (titleHeight > 0) titleHeight + (6 * density).toInt() else 0
-    private val titleMid get() = (frameInset + titleInset / 2).toFloat()
+        get() = if (titleHeight > 0) titleHeight + (8 * density).toInt() else 0
     private val titleBaseline
-        get() = titleMid - (titlePaint.fontMetrics.ascent + titlePaint.fontMetrics.descent) / 2f
+        get() = (padT - titleInset).toFloat() - titlePaint.fontMetrics.descent
 
     val padL get() = boxPad + frameInset
     val padT get() = boxPad + frameInset + titleInset
@@ -214,29 +223,21 @@ internal class DWBox(context: Context) : LinearLayout(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (!isGroupBox) return
-        val i = frameInset
-        val top = titleMid
-        val left = i.toFloat()
-        val right = (width - i).toFloat()
-        val bottom = (height - i).toFloat()
+        val r = radius
+        /* Half the stroke inside the bounds, so it isn't clipped */
+        frame.set(density / 2, density / 2, width - density / 2, height - density / 2)
+        cardPaint.color = themeColor(
+                    com.google.android.material.R.attr.colorSurfaceContainerLow, 0xFFF3EDF7.toInt())
+        framePaint.color = themeColor(
+                    com.google.android.material.R.attr.colorOutlineVariant, 0xFFCAC4D0.toInt())
+        canvas.drawRoundRect(frame, r, r, cardPaint)
+        canvas.drawRoundRect(frame, r, r, framePaint)
 
-        if (title.isNullOrEmpty()) {
-            frame.set(i, top.toInt(), width - i, height - i)
-            canvas.drawRect(frame, framePaint)
-            return
+        if (!title.isNullOrEmpty()) {
+            titlePaint.color = themeColor(
+                         com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFF49454F.toInt())
+            canvas.drawText(title!!, padL.toFloat(), titleBaseline, titlePaint)
         }
-
-        val tw = titlePaint.measureText(title!!)
-        val gap = 4 * density
-        val tx = padL.toFloat()
-
-        canvas.drawLine(left, top, left, bottom, framePaint)
-        canvas.drawLine(right, top, right, bottom, framePaint)
-        canvas.drawLine(left, bottom, right, bottom, framePaint)
-        /* Top edge, interrupted behind the caption */
-        canvas.drawLine(left, top, (tx - gap).coerceAtLeast(left), top, framePaint)
-        canvas.drawLine(tx + tw + gap, top, right, top, framePaint)
-        canvas.drawText(title!!, tx, titleBaseline, titlePaint)
     }
 }
 
