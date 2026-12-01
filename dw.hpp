@@ -150,6 +150,17 @@ public:
     Box(int type) { SetHWND(dw_box_new(type, 0)); }
 };
 
+// Group box, a box with a frame and a caption
+class GroupBox : public Boxes
+{
+public:
+    // Constructors
+    GroupBox(int type, int pad, const char *title) { SetHWND(dw_groupbox_new(type, pad, title)); }
+    GroupBox(int type, int pad, std::string title) { SetHWND(dw_groupbox_new(type, pad, title.c_str())); }
+    GroupBox(int type, const char *title) { SetHWND(dw_groupbox_new(type, 0, title)); }
+    GroupBox(int type, std::string title) { SetHWND(dw_groupbox_new(type, 0, title.c_str())); }
+};
+
 // Special scrollable box
 class ScrollBox : public Boxes
 {
