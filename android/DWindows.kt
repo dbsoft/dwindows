@@ -1,4 +1,4 @@
-// (C) 2021-2023 Brian Smith <brian@dbsoft.org>
+// (C) 2021-2026 Brian Smith <brian@dbsoft.org>
 // (C) 2019 Anton Popov (Color Picker)
 // (C) 2022 Amr Hesham (Tree View)
 package org.dbsoft.dwindows
@@ -88,6 +88,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.WebSettings
 import android.widget.LinearLayout
+import androidx.core.graphics.ColorUtils
 import androidx.core.location.altitude.AltitudeConverterCompat
 import com.google.android.gms.location.*
 
@@ -157,7 +158,9 @@ internal class DWBox(context: Context) : LinearLayout(context) {
      * handles configChanges itself, so nothing recreates the box. */
     private fun themeColor(attr: Int, fallback: Int): Int {
         val value = TypedValue()
-        return if (context.theme.resolveAttribute(attr, value, true)) value.data else fallback
+        if (!context.theme.resolveAttribute(attr, value, true)) return fallback
+        /* textColorPrimary/Secondary are ColorStateLists */
+        return if (value.resourceId != 0) context.getColor(value.resourceId) else value.data
     }
 
     private val frameInset get() = if (isGroupBox) (16 * density).toInt() else 0
@@ -226,16 +229,19 @@ internal class DWBox(context: Context) : LinearLayout(context) {
         val r = radius
         /* Half the stroke inside the bounds, so it isn't clipped */
         frame.set(density / 2, density / 2, width - density / 2, height - density / 2)
-        cardPaint.color = themeColor(
-                    com.google.android.material.R.attr.colorSurfaceContainerLow, 0xFFF3EDF7.toInt())
-        framePaint.color = themeColor(
-                    com.google.android.material.R.attr.colorOutlineVariant, 0xFFCAC4D0.toInt())
+        val surface = themeColor(android.R.attr.colorBackground, 0xFFF3EDF7.toInt())
+        val onSurface = themeColor(android.R.attr.textColorPrimary, 0xFF1C1B1F.toInt())
+        val muted = themeColor(android.R.attr.textColorSecondary, 0xFF49454F.toInt())
+
+        /* A card sits 5% of the way from background toward the foreground;
+         * the outline is the muted foreground at 12%. */
+        cardPaint.color = ColorUtils.blendARGB(surface, onSurface, 0.05f)
+        framePaint.color = ColorUtils.blendARGB(surface, muted, 0.12f)
         canvas.drawRoundRect(frame, r, r, cardPaint)
         canvas.drawRoundRect(frame, r, r, framePaint)
 
         if (!title.isNullOrEmpty()) {
-            titlePaint.color = themeColor(
-                         com.google.android.material.R.attr.colorOnSurfaceVariant, 0xFF49454F.toInt())
+            titlePaint.color = muted
             canvas.drawText(title!!, padL.toFloat(), titleBaseline, titlePaint)
         }
     }
