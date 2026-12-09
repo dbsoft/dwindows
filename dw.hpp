@@ -2726,6 +2726,11 @@ public:
         char *retval =  dw_app_dir();
         return std::string(retval);
     }
+    char *GetUserCDir() { return dw_user_dir(); }
+    std::string GetUserDir() {
+        char *retval =  dw_user_dir();
+        return std::string(retval);
+    }
     void GetEnvironment(DWEnv *env) { dw_environment_query(env); }
     int GetScreenWidth() { return dw_screen_width(); }
     int GetScreenHeight() { return dw_screen_height(); }
