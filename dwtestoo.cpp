@@ -2017,7 +2017,7 @@ std::vector<std::string> DWFeatureList = {
     "Supports the DW_SIGNAL_HTML_MESSAGE callback",
     "Supports render safe drawing mode, limited to expose",
     "Supports Geolocation via dw_geo_*() APIs",
-
+    "Supports shrinking the layout when the on-screen keyboard shows",
 };
 
 // Let's demonstrate the functionality of this library. :)

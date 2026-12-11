@@ -282,6 +282,8 @@ static char _dw_bundle_path[PATH_MAX+1] = { 0 };
 static char _dw_app_id[_DW_APP_ID_SIZE+1]= {0};
 static int _dw_dark_mode_state = DW_FEATURE_UNSUPPORTED;
 static int _dw_container_mode = DW_CONTAINER_MODE_DEFAULT;
+static int _dw_keyboard_resize = DW_FEATURE_ENABLED;
+static CGFloat _dw_keyboard_inset = 0.0;
 static CGPoint _dw_event_point = {0};
 static NSMutableArray *_dw_toplevel_windows;
 
@@ -2256,11 +2258,53 @@ BOOL _dw_is_dark(void)
 
 @interface DWViewController : UIViewController
 -(void)viewWillLayoutSubviews;
+-(void)keyboardWillChange:(NSNotification *)note;
+-(void)keyboardWillHide:(NSNotification *)note;
 -(UIResponder *)nextResponder;
 @end
 
 
 @implementation DWViewController : UIViewController {}
+-(void)viewDidLoad
+{
+    [super viewDidLoad];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+        selector:@selector(keyboardWillChange:)
+            name:UIKeyboardWillChangeFrameNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+        selector:@selector(keyboardWillHide:)
+            name:UIKeyboardWillHideNotification object:nil];
+}
+-(void)dealloc
+{
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [super dealloc];
+}
+/* WillChangeFrame rather than WillShow so a split or resized keyboard on
+ * iPad, and a hardware keyboard attaching, both land here.
+ */
+-(void)keyboardWillChange:(NSNotification *)note
+{
+    CGRect end, frame;
+
+    if(_dw_keyboard_resize != DW_FEATURE_ENABLED)
+        return;
+    end = [[[note userInfo] objectForKey:UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    frame = [[self view] window] ? [[[self view] window] frame] : CGRectZero;
+    _dw_keyboard_inset = CGRectGetMaxY(frame) - CGRectGetMinY(end);
+    if(_dw_keyboard_inset < 0.0)
+        _dw_keyboard_inset = 0.0;
+    [[self view] setNeedsLayout];
+    [self viewWillLayoutSubviews];
+}
+-(void)keyboardWillHide:(NSNotification *)note
+{
+    if(_dw_keyboard_inset == 0.0)
+        return;
+    _dw_keyboard_inset = 0.0;
+    [[self view] setNeedsLayout];
+    [self viewWillLayoutSubviews];
+}
 -(void)viewWillLayoutSubviews
 {
     DWWindow *window = (DWWindow *)[[self view] window];
@@ -2317,6 +2361,11 @@ BOOL _dw_is_dark(void)
      */
     frame.size.height -= 24;
     frame.origin.y += sbheight;
+    /* Same effect as adjustResize: the layout engine reflows into the
+     * space the keyboard leaves, so a field near the bottom stays visible.
+     */
+    if(_dw_keyboard_inset > 0.0 && frame.size.height > _dw_keyboard_inset)
+        frame.size.height -= _dw_keyboard_inset;
     [view setFrame:frame];
     [view windowResized:frame.size];
 }
@@ -13665,6 +13714,8 @@ int API dw_feature_get(DWFEATURE feature)
             return DW_FEATURE_ENABLED;
         case DW_FEATURE_CONTAINER_MODE:
             return _dw_container_mode;
+        case DW_FEATURE_KEYBOARD_RESIZE:
+            return _dw_keyboard_resize;
         case DW_FEATURE_DARK_MODE:
         {
             if(DWObj)
@@ -13724,6 +13775,19 @@ int API dw_feature_set(DWFEATURE feature, int state)
                 return DW_ERROR_NONE;
             }
             return DW_ERROR_GENERAL;
+        }
+        case DW_FEATURE_KEYBOARD_RESIZE:
+        {
+            if(state != DW_FEATURE_ENABLED && state != DW_FEATURE_DISABLED)
+                return DW_ERROR_GENERAL;
+            _dw_keyboard_resize = state;
+            if(state == DW_FEATURE_DISABLED && _dw_keyboard_inset > 0.0)
+            {
+                _dw_keyboard_inset = 0.0;
+                for(DWWindow *window in _dw_toplevel_windows)
+                    [(DWViewController *)[window rootViewController] viewWillLayoutSubviews];
+            }
+            return DW_ERROR_NONE;
         }
         case DW_FEATURE_DARK_MODE:
         {

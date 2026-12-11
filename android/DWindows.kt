@@ -91,6 +91,7 @@ import android.widget.LinearLayout
 import androidx.core.graphics.ColorUtils
 import androidx.core.location.altitude.AltitudeConverterCompat
 import com.google.android.gms.location.*
+import android.view.WindowManager
 
 /* DW pixel sizes are device pixels on the other platforms, but a phone is
  * 2-4x density. Set to false for literal pixel-for-pixel parity. */
@@ -3850,6 +3851,16 @@ class DWindows : AppCompatActivity() {
                     }
                 }
             }
+        }
+    }
+
+    fun setKeyboardResize(enabled: Boolean)
+    {
+        waitOnUiThread {
+            window.setSoftInputMode(if(enabled)
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            else
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         }
     }
 

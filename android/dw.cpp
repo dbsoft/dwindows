@@ -45,6 +45,7 @@ static char _dw_exec_dir[MAX_PATH+1] = {0};
 static char _dw_user_dir[MAX_PATH+1] = {0};
 static int _dw_android_api = 0;
 static int _dw_container_mode = DW_CONTAINER_MODE_DEFAULT;
+static int _dw_keyboard_resize = DW_FEATURE_ENABLED;
 static int _dw_render_safe_mode = DW_FEATURE_ENABLED;
 
 static pthread_key_t _dw_env_key;
@@ -8398,6 +8399,8 @@ int API dw_feature_get(DWFEATURE feature)
             return DW_FEATURE_ENABLED;
         case DW_FEATURE_CONTAINER_MODE:          /* Supports alternate container view modes */
             return _dw_container_mode;
+        case DW_FEATURE_KEYBOARD_RESIZE:         /* Supports shrinking the layout when the on-screen keyboard shows */
+            return _dw_keyboard_resize;
         case DW_FEATURE_RENDER_SAFE:             /* Supports render safe drawing mode, limited to expose */
             return _dw_render_safe_mode;
         case DW_FEATURE_DARK_MODE:               /* Supports Dark Mode user interface */
@@ -8476,6 +8479,22 @@ int API dw_feature_set(DWFEATURE feature, int state)
                 return DW_ERROR_NONE;
             }
             return DW_ERROR_GENERAL;
+        }
+        case DW_FEATURE_KEYBOARD_RESIZE:
+        {
+            JNIEnv *env;
+
+            if(state != DW_FEATURE_ENABLED && state != DW_FEATURE_DISABLED)
+                return DW_ERROR_GENERAL;
+            if(handle && (env = (JNIEnv *)pthread_getspecific(_dw_env_key)))
+            {
+                jclass clazz = _dw_find_class(env, DW_CLASS_NAME);
+                jmethodID setKeyboardResize = env->GetMethodID(clazz, "setKeyboardResize", "(Z)V");
+                _dw_keyboard_resize = state;
+                env->CallVoidMethod(_dw_obj, setKeyboardResize, (jboolean)(state == DW_FEATURE_ENABLED));
+                _dw_jni_check_exception(env);
+            }
+            return DW_ERROR_NONE;
         }
         case DW_FEATURE_DARK_MODE:               /* Supports Dark Mode user interface */
         {

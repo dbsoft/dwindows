@@ -1855,6 +1855,7 @@ typedef enum
     DW_FEATURE_HTML_MESSAGE,            /* Supports the DW_SIGNAL_HTML_MESSAGE callback */
     DW_FEATURE_RENDER_SAFE,             /* Supports render safe drawing mode, limited to expose */
     DW_FEATURE_GEOLOCATION,             /* Supports Geolocation via dw_geo_*() APIs */
+    DW_FEATURE_KEYBOARD_RESIZE,         /* Supports shrinking the layout when the on-screen keyboard shows */
     DW_FEATURE_MAX
 } DWFEATURE;
 
