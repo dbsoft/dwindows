@@ -8486,7 +8486,7 @@ int API dw_feature_set(DWFEATURE feature, int state)
 
             if(state != DW_FEATURE_ENABLED && state != DW_FEATURE_DISABLED)
                 return DW_ERROR_GENERAL;
-            if(handle && (env = (JNIEnv *)pthread_getspecific(_dw_env_key)))
+            if((env = (JNIEnv *)pthread_getspecific(_dw_env_key)))
             {
                 jclass clazz = _dw_find_class(env, DW_CLASS_NAME);
                 jmethodID setKeyboardResize = env->GetMethodID(clazz, "setKeyboardResize", "(Z)V");
