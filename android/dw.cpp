@@ -22,6 +22,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/system_properties.h>
 #if defined(__ANDROID__) && (__ANDROID_API__+0) < 21
 #include <sys/syscall.h>
 
@@ -7963,6 +7964,23 @@ DWTID API dw_thread_id(void)
     return (DWTID)pthread_self();
 }
 
+/* Publish the device locale for the POSIX side; LANG is unset in app procs. */
+static void _dw_set_device_locale(void)
+{
+    char buf[PROP_VALUE_MAX] = {0};
+    __system_property_get("persist.sys.locale", buf);
+    if (!buf[0]) {
+        char lang[PROP_VALUE_MAX] = {0}, ctry[PROP_VALUE_MAX] = {0};
+        __system_property_get("persist.sys.language", lang);
+        __system_property_get("persist.sys.country", ctry);
+        if (lang[0])
+            snprintf(buf, sizeof(buf), ctry[0] ? "%s_%s" : "%s", lang, ctry);
+    }
+    for (char *p = buf; *p; p++)
+        if (*p == '-') *p = '_';
+    if (buf[0]) setenv("LANG", buf, 1);
+}
+
 /*
  * Initializes the Dynamic Windows engine.
  * Parameters:
@@ -7976,6 +7994,8 @@ DWTID API dw_thread_id(void)
 int API dw_init(int newthread, int argc, char *argv[])
 {
     JNIEnv *env;
+
+    _dw_set_device_locale();
 
     if(!_dw_app_id[0])
     {
