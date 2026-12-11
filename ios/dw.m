@@ -13318,11 +13318,12 @@ int API dw_init(int newthread, int argc, char *argv[])
     NSString *version = [[NSProcessInfo processInfo] operatingSystemVersionString];
     const char *versionstr = [version UTF8String];
     sscanf(versionstr, "Version %d.%d.%d", &DWOSMajor, &DWOSMinor, &DWOSBuild);
-    /* Set the locale... if it is UTF-8 pass it
-     * directly, otherwise specify UTF-8 explicitly.
-     */
-    setlocale(LC_ALL, lang && strstr(lang, ".UTF-8") ? lang : "UTF-8");
-    /* Create the application object */
+    /* LANG is unset in an app bundle; publish the device locale for POSIX. */
+    if(!lang || !*lang)
+    {
+        NSString *ident = [[NSLocale currentLocale] localeIdentifier];
+        if (ident) setenv("LANG", [ident UTF8String], 1);
+    }
     _dw_app_init();
     pthread_key_create(&_dw_pool_key, NULL);
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
