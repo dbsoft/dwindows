@@ -1190,7 +1190,7 @@ API_AVAILABLE(ios(13.0))
 }
 @end
 
-@interface DWWindow : UIWindow
+@interface DWWindow : UIWindow <UIGestureRecognizerDelegate>
 {
     DWMenu *windowmenu, *popupmenu;
     int shown;
@@ -1271,7 +1271,24 @@ API_AVAILABLE(ios(13.0))
 }
 -(void *)userdata { return userdata; }
 -(void)setUserdata:(void *)input { userdata = input; }
--(void)dismissKeyboard:(id)sender { [self endEditing:YES]; }
+-(void)dismissKeyboard:(id)sender
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self endEditing:YES];
+    });
+}
+/* Fields keep the keyboard, everything else dismisses it as well as acting. */
+-(BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch
+{
+    for(UIView *v = touch.view; v; v = v.superview)
+    {
+        if([v isKindOfClass:[UITextField class]] ||
+           [v isKindOfClass:[UITextView class]] ||
+           [v isKindOfClass:[UISearchBar class]])
+            return NO;
+    }
+    return YES;
+}
 @end
 
 @interface DWImage : NSObject
@@ -10706,6 +10723,8 @@ DW_FUNCTION_RESTORE_PARAM3(DW_UNUSED(hwndOwner), HWND, title, char *, flStyle, U
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:window
                                                             action:@selector(dismissKeyboard:)];
         [tap setCancelsTouchesInView:NO];
+        [tap setDelaysTouchesBegan:NO];
+        [tap setDelegate:window];
         [window addGestureRecognizer:tap];
         [tap release];
     }
