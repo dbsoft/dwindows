@@ -102,7 +102,6 @@ private const val DW_ROW_LINE_HEIGHT = 20
 private const val DW_ROW_ICON_SIZE = 24
 private const val DW_EXTRA_COLUMN_PAD = 5
 private const val DW_EXTRA_MIN_COLUMN_WIDTH = 16
-private const val DW_EXTRA_MAX_COLUMN_FRACTION = 0.40f
 
 internal fun Context.scalePx(v: Int): Int =
     if (DW_SCALE_LAYOUT_PX && v > 0)
@@ -2501,7 +2500,8 @@ class DWContainerModel {
     var rowtitle = mutableListOf<String?>()
     var selected = mutableListOf<Boolean>()
     var querypos: Int = -1
-    var colWidth: Float = 0f
+    var colWidths: FloatArray? = null
+    var leadWidth: Float = 0f
     var widthsDirty: Boolean = true
 
     fun numberOfColumns(): Int
@@ -2732,7 +2732,7 @@ class DWContainerModel {
  */
 internal class DWColumnLayout(context: Context) : ViewGroup(context)
 {
-    var columnRaw: Float = 0f
+    var columnRaw: FloatArray? = null
     var columnPad: Int = 0
     var lineHeight: Int = 0
     var iconWidth: Int = 0
@@ -2777,21 +2777,15 @@ internal class DWColumnLayout(context: Context) : ViewGroup(context)
             val cap = maxOf(minOf(avail * 2 / 3, avail), minw)
             return leadRaw.toInt().coerceIn(minw, cap)
         }
-        return colw
-    }
-
-    /* Capped against our own measured width, so the shared width is always
-     * evaluated against the space actually available and can never exceed
-     * it, no matter how long the widest value in the container is.
-     */
-    private fun columnWidth(avail: Int): Int
-    {
+        /* Each extra keeps its own natural width, so a long value only ever
+         * costs its own column and never shrinks another one. Deliberately
+         * not capped to a fraction of the row: a cap applied here makes a
+         * wide column "fit" in the sliver that is left, so it gets cropped
+         * there instead of wrapping onto a line of its own.
+         */
         val minw = context.scalePx(DW_EXTRA_MIN_COLUMN_WIDTH)
-        var w = if(columnRaw > 0f) columnRaw else minw.toFloat()
-        val cap = avail * DW_EXTRA_MAX_COLUMN_FRACTION
+        var w = columnRaw?.getOrNull(i) ?: 0f
 
-        if(cap > 0f && w > cap)
-            w = cap
         if(w < minw)
             w = minw.toFloat()
         if(avail > 0 && w > avail)
@@ -2799,12 +2793,22 @@ internal class DWColumnLayout(context: Context) : ViewGroup(context)
         return w.toInt().coerceAtLeast(1)
     }
 
+    /* Only used for the icon fallback and the line height fallback now that
+     * every extra carries its own width.
+     */
+    private fun fallbackWidth(avail: Int): Int
+    {
+        val minw = context.scalePx(DW_EXTRA_MIN_COLUMN_WIDTH)
+
+        return if(avail > 0) minw.coerceAtMost(avail) else minw
+    }
+
     /* Positions every child and reports how many lines that took. Shared by
      * measure and layout so the two can never disagree about the wrapping.
      */
     private fun place(avail: Int, xs: IntArray, ws: IntArray, lines: IntArray): Int
     {
-        val colw = columnWidth(avail)
+        val colw = fallbackWidth(avail)
         val left = paddingLeft
         val right = (avail - paddingRight).coerceAtLeast(left + 1)
         var x = left
@@ -2814,10 +2818,12 @@ internal class DWColumnLayout(context: Context) : ViewGroup(context)
         {
             var w = columnFor(i, colw, avail)
 
-            /* Wrap only when the column cannot fit where we are, never to
-             * leave a gap at the end of a line.
+            /* Wrap when the column and its trailing gutter cannot fit where
+             * we are. The gutter is part of the test, otherwise a column can
+             * "fit" by a pixel or two and be cropped in a sliver instead of
+             * moving to the next line.
              */
-            if(x > left && x + w > right)
+            if(x > left && x + w + columnPad > right)
             {
                 line++
                 x = left
@@ -2837,7 +2843,7 @@ internal class DWColumnLayout(context: Context) : ViewGroup(context)
     {
         val unspecified = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED
         val avail = if(unspecified) Int.MAX_VALUE / 4 else MeasureSpec.getSize(widthMeasureSpec)
-        val colw = columnWidth(avail)
+        val colw = fallbackWidth(avail)
         val lh = if(lineHeight > 0) lineHeight else colw
         val lhspec = MeasureSpec.makeMeasureSpec(lh, MeasureSpec.EXACTLY)
         val n = childCount
@@ -2877,7 +2883,7 @@ internal class DWColumnLayout(context: Context) : ViewGroup(context)
         val ws = IntArray(n)
         val lines = IntArray(n)
         val used = place(avail, xs, ws, lines)
-        val lh = if(lineHeight > 0) lineHeight else columnWidth(avail)
+        val lh = if(lineHeight > 0) lineHeight else fallbackWidth(avail)
 
         /* Hand spare room on a line back to that line's columns, so a short
          * row fills its width instead of stopping after the last column.
@@ -3061,95 +3067,68 @@ class DWContainerAdapter(c: Context) : BaseAdapter()
         return position.toLong()
     }
 
-    /* One shared width for every extra column: the widest value in the
-     * container. Deliberately width-independent, because the ListView has
-     * no width yet when it fills rows from onMeasure; DWColumnLayout caps
-     * it against its own measured width instead.
+    /* The widest value in each extra column, and the widest filename, shared
+     * by every row so the columns line up. Deliberately width-independent,
+     * because the ListView has no width yet when it fills rows from
+     * onMeasure; DWColumnLayout caps each column against its own measured
+     * width instead. Widths are per column, not one width for all of them:
+     * a long description must not push the short numeric columns onto a line
+     * of their own.
      */
-    private fun columnRawWidth(extraColumns: Int, displayColumns: Int, template: TextView): Float
+    private fun measureColumns(extraColumns: Int, displayColumns: Int, template: TextView)
     {
         val dm = context.resources.displayMetrics
         val pad = DW_EXTRA_COLUMN_PAD * dm.density
-
-        if(model.widthsDirty || model.colWidth <= 0f)
-        {
-            /* Measure with the row's own TextPaint, so the typeface and
-             * size are the ones that will be drawn. No detached view to
-             * keep alive, and nothing that needs LayoutParams.
-             */
-            val paint = template.paint
-
-            var maxw = DW_EXTRA_MIN_COLUMN_WIDTH * dm.density
-
-            for(row in 0 until model.numberOfRows())
-            {
-                for(col in extraColumns until displayColumns)
-                {
-                    val content = model.getRowAndColumn(row, col)
-                    val w = when
-                    {
-                        content is String -> paint.measureText(content) + pad * 2
-                        content is Long || content is Int -> paint.measureText(content.toString()) + pad * 2
-
-                        content is Drawable -> content.intrinsicWidth + pad * 2
-                        else -> 0f
-                    }
-                    if(w > maxw)
-                        maxw = w
-                }
-            }
-
-            model.colWidth = maxw
-            model.widthsDirty = false
-        }
-        return model.colWidth
-    }
-
-    private fun measureRawWidths(paint: android.graphics.Paint,
-                                 displayColumns: Int, extraColumns: Int): FloatArray
-    {
-        var widestExtra = 0f
-        var widestLead = 0f
+        val minw = DW_EXTRA_MIN_COLUMN_WIDTH * dm.density
+        val paint = template.paint
+        val extras = (displayColumns - extraColumns).coerceAtLeast(1)
+        /* Slots 0 and 1 are the icon and the filename, the extras follow */
+        val widths = FloatArray(extras + 2) { if(it < 2) 0f else minw }
         val leadColumn = if(extraColumns > 1) 1 else 0
-        val rows = model.numberOfRows()
+        var lead = 0f
 
-        for(row in 0 until rows)
+        for(row in 0 until model.numberOfRows())
         {
             for(col in extraColumns until displayColumns)
             {
-                if((model.getColumnType(col) and 1) != 0 ||
-                    model.getColumnWidth(col) > 0)
-                    continue
-
+                val idx = col - extraColumns + 2
                 val content = model.getRowAndColumn(row, col)
-                val s = if(content is String)
-                    content
-                else if(content is Long || content is Int)
-                    content.toString()
-                else
-                    continue
+                val w = when
+                {
+                    content is String -> paint.measureText(content) + pad * 2
+                    content is Long || content is Int -> paint.measureText(content.toString()) + pad * 2
 
-                val w = paint.measureText(s)
-                if(w > widestExtra)
-                    widestExtra = w
+                    content is Drawable -> content.intrinsicWidth + pad * 2
+                    else -> 0f
+                }
+                if(w > widths[idx])
+                    widths[idx] = w
             }
 
-            if(model.getColumnWidth(leadColumn) == 0)
+            val leadContent = model.getRowAndColumn(row, leadColumn)
+            val lw = when
             {
-                val lead = model.getRowAndColumn(row, leadColumn)
-                val ls = if(lead is String)
-                    lead
-                else if(lead is Long || lead is Int)
-                    lead.toString()
-                else
-                    ""
-
-                val lw = paint.measureText(ls)
-                if(lw > widestLead)
-                    widestLead = lw
+                leadContent is String -> paint.measureText(leadContent)
+                leadContent is Long || leadContent is Int -> paint.measureText(leadContent.toString())
+                else -> 0f
             }
+            if(lw > lead)
+                lead = lw
         }
-        return floatArrayOf(widestExtra, widestLead)
+        model.colWidths = widths
+        model.leadWidth = lead
+        model.widthsDirty = false
+    }
+
+    private fun refreshColumnWidths(cl: DWColumnLayout, extraColumns: Int,
+                                    displayColumns: Int, template: TextView)
+    {
+        val widths = model.colWidths
+
+        if(model.widthsDirty || widths == null || widths.size < displayColumns - extraColumns + 2)
+            measureColumns(extraColumns, displayColumns, template)
+        cl.columnRaw = model.colWidths
+        cl.leadRaw = model.leadWidth
     }
 
     override fun getView(position: Int, view: View?, parent: ViewGroup): View {
@@ -3302,12 +3281,10 @@ class DWContainerAdapter(c: Context) : BaseAdapter()
             if(contMode == 1) {
                 val cl = area as DWColumnLayout
                 val fm = rowView.text.paint.fontMetrics
-                val raw = measureRawWidths(rowView.text.paint, displayColumns, extraColumns)
                 cl.lineHeight = (fm.descent - fm.ascent).toInt()
                 cl.iconWidth = context.scalePx(DW_ROW_ICON_SIZE)
                 cl.leadText = rowView.text
-                cl.columnRaw = raw[0]
-                cl.leadRaw = raw[1]
+                refreshColumnWidths(cl, extraColumns, displayColumns, rowView.text)
                 cl.requestLayout()
             }
         } else {
@@ -3325,7 +3302,7 @@ class DWContainerAdapter(c: Context) : BaseAdapter()
 
                 cl.lineHeight = (fm.descent - fm.ascent).toInt() + 1
                 cl.iconWidth = context.scalePx(DW_ROW_ICON_SIZE)
-                cl.columnRaw = columnRawWidth(extraColumns, displayColumns, rowView.text)
+                refreshColumnWidths(cl, extraColumns, displayColumns, rowView.text)
                 area.requestLayout()
             }
 
