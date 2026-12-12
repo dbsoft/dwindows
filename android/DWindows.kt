@@ -2511,10 +2511,7 @@ class DWContainerModel {
 
     fun numberOfRows(): Int
     {
-        if(columns.size > 0) {
-            return data.size / columns.size
-        }
-        return 0
+        return rowdata.size
     }
 
     fun getColumnType(column: Int): Int
@@ -2601,11 +2598,31 @@ class DWContainerModel {
 
     fun addColumn(title: String?, type: Int)
     {
+        val oldcols = columns.size
+        val rows = rowdata.size
+
         columns.add(title)
         types.add(type)
         columnwidths.add(0)
-        // If we change the columns we have to invalidate the data
-        data.clear()
+        /* Existing rows are kept and get a null cell for the new column, so
+         * data always stays rowdata.size * columns.size. Clearing the data
+         * instead leaves those rows without cells, and they then read the
+         * next row's values (or nothing) at every index past them.
+         */
+        if(rows > 0)
+        {
+            val newdata = ArrayList<Any?>(rows * columns.size)
+
+            for(row in 0 until rows)
+            {
+                for(col in 0 until oldcols)
+                    newdata.add(data.getOrNull(row * oldcols + col))
+                newdata.add(null)
+            }
+            data.clear()
+            data.addAll(newdata)
+        }
+        colWidths = null
         widthsDirty = true
     }
 
@@ -2625,52 +2642,70 @@ class DWContainerModel {
         return 0
     }
 
+    /* Remove one row from every list. data is flat, so a row is columns.size
+     * entries at row * columns.size. data can be shorter than the row lists
+     * when a column was added after rows existed, so every removal is bounds
+     * checked rather than assumed.
+     */
+    private fun removeRowAt(row: Int)
+    {
+        if(row < 0 || row >= rowdata.size)
+            return
+        widthsDirty = true
+        // A short data would make the loop below drop cells instead of a row
+        val expected = rowdata.size * columns.size
+        while(data.size < expected)
+            data.add(null)
+        for(j in 0 until columns.size) {
+            val index = row * columns.size
+
+            if(index < data.size)
+                data.removeAt(index)
+        }
+        rowdata.removeAt(row)
+        if(row < rowtitle.size)
+            rowtitle.removeAt(row)
+        if(row < selected.size)
+            selected.removeAt(row)
+    }
+
     fun deleteRows(count: Int)
     {
         if(count < rowdata.size) {
-            for(i in 0 until count) {
-                for(j in 0 until columns.size) {
-                    data.removeAt(0)
-                }
-                rowdata.removeAt(0)
-                rowtitle.removeAt(0)
-                selected.removeAt(0)
-            }
+            for(i in 0 until count)
+                removeRowAt(0)
         } else {
             data.clear()
             rowdata.clear()
             rowtitle.clear()
             selected.clear()
+            widthsDirty = true
         }
     }
 
     fun deleteRowByTitle(title: String?)
     {
-        widthsDirty = true
-        for(i in 0 until rowtitle.size) {
-            if(rowtitle[i] != null && rowtitle[i] == title) {
-                for(j in 0 until columns.size) {
-                    data.removeAt(i * columns.size)
-                }
-                rowdata.removeAt(i)
-                rowtitle.removeAt(i)
-                selected.removeAt(i)
-            }
+        var i = 0
+
+        while(i < rowtitle.size)
+        {
+            if(rowtitle[i] != null && rowtitle[i] == title)
+                removeRowAt(i)
+            else
+                i++
         }
     }
 
     fun deleteRowByData(rdata: Long)
     {
-        widthsDirty = true
-        for(i in 0 until rowdata.size) {
-            if(rowdata[i] == rdata) {
-                for(j in 0 until columns.size) {
-                    data.removeAt(i * columns.size)
-                }
-                rowdata.removeAt(i)
-                rowtitle.removeAt(i)
-                selected.removeAt(i)
-            }
+        var i = 0
+
+        while(i < rowdata.size)
+        {
+            if(rowdata[i] == rdata)
+                removeRowAt(i)
+            else
+                i++
         }
     }
 
@@ -2696,8 +2731,16 @@ class DWContainerModel {
 
     fun addRows(count: Int): Long
     {
-        val startRow: Long = numberOfRows().toLong()
+        val startRow: Long = rowdata.size.toLong()
         widthsDirty = true
+
+        /* Heal any drift first, a row must own columns.size cells or every
+         * index after it reads the wrong ones.
+         */
+        val expected = rowdata.size * columns.size
+
+        while(data.size < expected)
+            data.add(null)
 
         for(i in 0 until count)
         {
@@ -6315,6 +6358,11 @@ class DWindows : AppCompatActivity() {
             val adapter: DWContainerAdapter = cont.adapter as DWContainerAdapter
 
             adapter.model.deleteRows(rowcount)
+            adapter.notifyDataSetChanged()
+            if(adapter.model.numberOfRows() == 0)
+                windowSetData(cont, "_dw_rowstart", 0L)
+            if(adapter.selectedItem >= adapter.model.numberOfRows())
+                adapter.selectedItem = -1
         }
     }
 
@@ -6324,6 +6372,9 @@ class DWindows : AppCompatActivity() {
             val adapter: DWContainerAdapter = cont.adapter as DWContainerAdapter
 
             adapter.model.deleteRowByTitle(title)
+            adapter.notifyDataSetChanged()
+            if(adapter.selectedItem >= adapter.model.numberOfRows())
+                adapter.selectedItem = -1
         }
     }
 
@@ -6333,6 +6384,9 @@ class DWindows : AppCompatActivity() {
             val adapter: DWContainerAdapter = cont.adapter as DWContainerAdapter
 
             adapter.model.deleteRowByData(data)
+            adapter.notifyDataSetChanged()
+            if(adapter.selectedItem >= adapter.model.numberOfRows())
+                adapter.selectedItem = -1
         }
     }
 
@@ -6345,6 +6399,7 @@ class DWindows : AppCompatActivity() {
             adapter.lastClickRow = -1
             adapter.selectedItem = -1
             adapter.model.clear()
+            adapter.notifyDataSetChanged()
 
             windowSetData(cont, "_dw_rowstart", 0L)
         }
